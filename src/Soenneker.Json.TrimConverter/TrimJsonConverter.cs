@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -24,7 +25,29 @@ public sealed class TrimJsonConverter : JsonConverter<string?>
         if (reader.TokenType != JsonTokenType.String)
             throw new JsonException($"Expected a JSON string but found {reader.TokenType}.");
 
-        return reader.GetString()?.Trim();
+        if (!reader.HasValueSequence && !reader.ValueIsEscaped)
+        {
+            ReadOnlySpan<byte> value = reader.ValueSpan;
+            if (value.IsEmpty || (value[0] is > 32 and < 128 && value[^1] is > 32 and < 128))
+                return reader.GetString();
+        }
+
+        long length = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
+        if (length > Array.MaxLength)
+            return reader.GetString()?.Trim();
+
+        char[]? rented = null;
+        Span<char> buffer = length <= 512 ? stackalloc char[(int)length] : (rented = ArrayPool<char>.Shared.Rent((int)length));
+        try
+        {
+            int written = reader.CopyString(buffer);
+            return buffer[..written].Trim().ToString();
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
     }
 
     /// <summary>
