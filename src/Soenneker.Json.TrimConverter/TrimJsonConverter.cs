@@ -32,7 +32,18 @@ public sealed class TrimJsonConverter : JsonConverter<string?>
             if (value.IsEmpty || (value[0] is > 32 and < 128 && value[^1] is > 32 and < 128))
                 return reader.GetString();
 
-            if (Ascii.IsValid(value))
+            // Space is the only ASCII whitespace allowed unescaped in a JSON string.
+            if (value.Length >= 64 && (value[0] == ' ' || value[^1] == ' '))
+            {
+                int start = value.IndexOfAnyExcept((byte)' ');
+                if (start < 0)
+                    return string.Empty;
+
+                ReadOnlySpan<byte> trimmed = value[start..(value.LastIndexOfAnyExcept((byte)' ') + 1)];
+                if (Ascii.IsValid(trimmed))
+                    return Encoding.ASCII.GetString(trimmed);
+            }
+            else if (Ascii.IsValid(value))
                 return Encoding.ASCII.GetString(value[Ascii.Trim(value)]);
         }
 
