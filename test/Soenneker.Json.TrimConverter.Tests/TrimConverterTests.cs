@@ -46,4 +46,25 @@ public class TrimConverterTests
             result!.Test.Should().Be(value);
         }
     }
+
+    [Test]
+    public void Long_padding_can_expose_unicode_whitespace_or_invalid_utf8()
+    {
+        string padding = new string(' ', 4096);
+        foreach (string value in new[] { "\u00e9", new string('\u4e2d', 512), "\U0001F30D" })
+        {
+            string json = "{\"Test\":\"" + padding + "\u2003" + value + "\u3000" + padding + "\"}";
+            System.Text.Json.JsonSerializer.Deserialize<TestClass>(json)!.Test.Should().Be(value);
+        }
+
+        System.Action read = () =>
+        {
+            byte[] bytes = System.Text.Encoding.UTF8.GetBytes("\"" + padding + "x\"");
+            bytes[^2] = 0xFF;
+            var reader = new System.Text.Json.Utf8JsonReader(bytes);
+            reader.Read();
+            new TrimJsonConverter().Read(ref reader, typeof(string), new System.Text.Json.JsonSerializerOptions());
+        };
+        read.Should().Throw<System.InvalidOperationException>();
+    }
 }

@@ -42,6 +42,11 @@ public sealed class TrimJsonConverter : JsonConverter<string?>
                 ReadOnlySpan<byte> trimmed = value[start..(value.LastIndexOfAnyExcept((byte)' ') + 1)];
                 if (Ascii.IsValid(trimmed))
                     return Encoding.ASCII.GetString(trimmed);
+
+                // Long runs of space do not need to be decoded, pooled or cleared.
+                // Invalid UTF-8 still goes through the reader for its usual exception.
+                if (trimmed.Length <= value.Length / 2 && DecodeTrimmed(trimmed) is { } text)
+                    return text;
             }
             else if (Ascii.IsValid(value))
                 return Encoding.ASCII.GetString(value[Ascii.Trim(value)]);
@@ -56,6 +61,25 @@ public sealed class TrimJsonConverter : JsonConverter<string?>
         try
         {
             int written = reader.CopyString(buffer);
+            return buffer[..written].Trim().ToString();
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<char>.Shared.Return(rented, clearArray: true);
+        }
+    }
+
+    private static string? DecodeTrimmed(ReadOnlySpan<byte> bytes)
+    {
+        char[]? rented = null;
+        Span<char> buffer = bytes.Length <= 512 ? stackalloc char[bytes.Length] : (rented = ArrayPool<char>.Shared.Rent(bytes.Length));
+        try
+        {
+            if (System.Text.Unicode.Utf8.ToUtf16(bytes, buffer, out _, out int written, replaceInvalidSequences: false) != OperationStatus.Done)
+                return null;
+
+            // Space removal can expose other Unicode whitespace at either end.
             return buffer[..written].Trim().ToString();
         }
         finally
